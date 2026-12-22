@@ -1,0 +1,28 @@
+services:
+  server:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+    platform: linux/amd64
+    user: "${NAVI_UID:-1000}:${NAVI_GID:-1000}"
+    restart: unless-stopped
+    stop_grace_period: 25s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      NAVI_ADMIN_TOKEN: ${NAVI_ADMIN_TOKEN:?set NAVI_ADMIN_TOKEN}
+    command:
+      - serve
+      - --data=/data
+      - --relay-host=${NAVI_RELAY_HOST:?set NAVI_RELAY_HOST}
+      - --relay-ports=${NAVI_RELAY_PORTS:-9450-9459}
+      - --tls-cert=/tls/fullchain.pem
+      - --tls-key=/tls/privkey.pem
+    ports:
+      - "${NAVI_BIND:-127.0.0.1}:${NAVI_PORT:-9443}:9443/tcp"
+      - "${NAVI_BIND:-127.0.0.1}:${NAVI_RELAY_PORTS:-9450-9459}:${NAVI_RELAY_PORTS:-9450-9459}/tcp"
+      - "${NAVI_BIND:-127.0.0.1}:${NAVI_RELAY_PORTS:-9450-9459}:${NAVI_RELAY_PORTS:-9450-9459}/udp"
+    volumes:
+      - ${NAVI_DATA_DIR:-./navi-data}:/data
+      - ${NAVI_TLS_DIR:-./tls}:/tls:ro

@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# hako - throwaway Go toolchain for navi
+#
+# Image: golang:1.25-alpine (matches go.mod's Go language version)
+# Usage:
+#   ./hako go build ./...
+#   ./hako go test ./...
+#   ./hako go vet ./...
+#   ./hako gofmt -l .
+#
+# No services are started and no ports are published.
+# Override the image with HAKO_IMAGE.
+
+REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+readonly REPO_ROOT
+IMAGE=${HAKO_IMAGE:-golang:1.25-alpine}
+
+step_index=0
+
+log_step() {
+    local label=$1
+    shift
+    step_index=$((step_index + 1))
+    printf '#%s [hako %s]' "$step_index" "$label" >&2
+    printf ' %q' "$@" >&2
+    printf '\n' >&2
+}
+
+main() {
+    local -a tty_flags=() docker_args=()
+
+    command -v docker >/dev/null 2>&1 || {
+        printf '[hako] required command not found: docker\n' >&2
+        return 127
+    }
+    [[ $# -gt 0 ]] || {
+        printf 'Usage: %s <command> [args...]\n' "${0##*/}" >&2
+        return 2
+    }
+
+    log_step internal mkdir -p "${REPO_ROOT}/.devhome"
+    mkdir -p "${REPO_ROOT}/.devhome"
+
+    [[ -t 0 ]] && tty_flags+=(-i)
+    [[ -t 0 && -t 1 ]] && tty_flags+=(-t)
+
+    docker_args=(
+        --rm "${tty_flags[@]}"
+        --user "$(id -u):$(id -g)"
+        -e HOME=/app/.devhome
+        -e CGO_ENABLED=0
+        -v "${REPO_ROOT}:/app" -w /app
+        --label "hako.repo=${REPO_ROOT}"
+        --label "hako.scope=${HAKO_SCOPE:-manual}"
+        --label "hako.service="
+    )
+    log_step run docker run "${docker_args[@]}" "$IMAGE" '[command arguments omitted]'
+    exec docker run "${docker_args[@]}" "$IMAGE" "$@"
+}
+
+main "$@"

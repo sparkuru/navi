@@ -1,0 +1,3 @@
+Place mihomo core binaries here before building a self-contained binary:
+  mihomo-linux-amd64, mihomo-windows-amd64.exe, ...
+Run scripts/fetch-core.sh linux amd64 to download one.

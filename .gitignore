@@ -1,0 +1,10 @@
+/.devhome/
+/navi
+/navi.exe
+/navi-data/
+/internal/assets/core/mihomo-*
+/.env
+/tls/
+/dist/
+*.key
+*.pem

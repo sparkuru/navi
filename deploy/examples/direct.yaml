@@ -1,0 +1,4 @@
+mode: rule
+log-level: warning
+rules:
+  - MATCH,DIRECT
