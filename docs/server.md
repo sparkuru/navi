@@ -74,3 +74,13 @@ issue 只显示一次用户令牌。通过安全渠道交给[客户端](client.m
 ```
 
 直接运行时不传证书会启用明文 HTTP。远程访问请保留 TLS。使用 SIGTERM 或 Ctrl+C 正常停止。
+
+## 导出两文件客户端配置
+
+设置管理员环境变量 NAVI_ADMIN_TOKEN 后执行
+
+```bash
+./navi issue --server https://navi.example.org:9450 --ca ca.pem --ttl 6h --output navi.json
+```
+
+使用客户端能访问的 HTTPS 地址。公有 CA 签发的证书可省略 `--ca`。私有 CA 文件只放公开证书，内容会嵌入 JSON。命令拒绝覆盖已有文件。每台设备单独生成一份，保留输出的 ID 以便撤销。只把程序和对应的 JSON 私下交给该用户。

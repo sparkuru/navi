@@ -43,6 +43,10 @@ type Client struct {
 }
 
 func New(baseURL, caFile string) (*Client, error) {
+	return NewWithCA(baseURL, caFile, nil)
+}
+
+func NewWithCA(baseURL, caFile string, pem []byte) (*Client, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil {
 		return nil, fmt.Errorf("invalid server URL: %w", err)
@@ -51,7 +55,7 @@ func New(baseURL, caFile string) (*Client, error) {
 		return nil, fmt.Errorf("invalid server URL %q: need http or https", baseURL)
 	}
 
-	hc, err := NewHTTPClient(caFile)
+	hc, err := newHTTPClient(caFile, pem)
 	if err != nil {
 		return nil, err
 	}
@@ -60,18 +64,25 @@ func New(baseURL, caFile string) (*Client, error) {
 
 // NewHTTPClient builds an HTTP client, optionally trusting an extra CA.
 func NewHTTPClient(caFile string) (*http.Client, error) {
+	return newHTTPClient(caFile, nil)
+}
+
+func newHTTPClient(caFile string, pem []byte) (*http.Client, error) {
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
 	if caFile != "" {
-		pem, err := os.ReadFile(caFile)
+		var err error
+		pem, err = os.ReadFile(caFile)
 		if err != nil {
 			return nil, fmt.Errorf("read CA: %w", err)
 		}
+	}
+	if pem != nil {
 		pool, err := x509.SystemCertPool()
 		if err != nil || pool == nil {
 			pool = x509.NewCertPool()
 		}
 		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("no certificates found in %s", caFile)
+			return nil, errors.New("invalid CA certificate")
 		}
 		tlsConfig.RootCAs = pool
 	}

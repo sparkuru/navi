@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ func TestRunMixedProxy(t *testing.T) {
 		t.Skip("mihomo core not available")
 	}
 	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "hello through mihomo")
@@ -76,5 +79,8 @@ func TestRunMixedProxy(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("timeout stopping mihomo")
+	}
+	if _, err := os.Stat(filepath.Dir(info.RunDir)); !os.IsNotExist(err) {
+		t.Fatalf("runtime base still present after shutdown: %v", err)
 	}
 }

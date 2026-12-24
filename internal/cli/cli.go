@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -27,9 +26,8 @@ import (
 var version = "dev"
 
 func Run(args []string) error {
-	if len(args) == 0 {
-		usage()
-		return errors.New("missing command")
+	if len(args) == 0 || args[0] == "--tun" || args[0] == "--no-tun" {
+		return portableCmd(args)
 	}
 	if strings.HasPrefix(args[0], "http://") || strings.HasPrefix(args[0], "https://") {
 		return tokenCmd(args[0], args[1:])
@@ -84,7 +82,7 @@ func addProxyFlags(fs *flag.FlagSet) *proxyFlags {
 		noTun:         fs.Bool("no-tun", false, "force mixed HTTP/SOCKS proxy mode"),
 		mixedPort:     fs.Int("mixed-port", 0, "mixed proxy port (0 = random free port)"),
 		logLevel:      fs.String("log-level", "", "override mihomo log level"),
-		keep:          fs.Bool("keep", false, "keep the runtime directory after exit"),
+		keep:          fs.Bool("keep", false, "retain runtime files and logs after exit"),
 		noSystemProxy: fs.Bool("no-system-proxy", false, "do not change the OS proxy in mixed mode"),
 	}
 }
@@ -170,7 +168,7 @@ func tokenCmd(server string, args []string) error {
 		Keep:        *pf.keep,
 		SystemProxy: !*pf.noSystemProxy,
 		OnReady: func(info app.Info, rr *proto.RedeemResponse) {
-			printRunning(server, info, rr, true)
+			printRunning(server, info, rr)
 		},
 	})
 }
@@ -199,7 +197,7 @@ func loginCmd(args []string) error {
 	fs := flag.NewFlagSet("login", flag.ContinueOnError)
 	pf := addProxyFlags(fs)
 	ca := fs.String("ca", "", "extra CA certificate file (PEM)")
-	noSave := fs.Bool("no-save", false, "do not save credentials to disk")
+	noSave := fs.Bool("no-save", false, "leave saved credentials unchanged; runtime files removed on exit unless --keep")
 	foreground := fs.Bool("foreground", false, "stay attached to the terminal")
 	flags, positional := splitArgs(args, map[string]bool{"mixed-port": true, "log-level": true, "ca": true})
 	if err := fs.Parse(flags); err != nil {
@@ -233,7 +231,7 @@ func runLoginForeground(src loginSource, pf *proxyFlags, ca string, noSave bool)
 		Keep:        *pf.keep,
 		SystemProxy: !*pf.noSystemProxy,
 		OnReady: func(info app.Info, rr *proto.RedeemResponse) {
-			printRunning(src.Server, info, rr, true)
+			printRunning(src.Server, info, rr)
 			if src.SavePath != "" && !noSave {
 				if err := saveCredentials(src.SavePath, src.Server, src.Token); err != nil {
 					fmt.Fprintf(os.Stderr, "navi: cannot save credentials: %v\n", err)
@@ -255,19 +253,6 @@ func runLoginBackground(src loginSource, pf *proxyFlags, ca string, noSave bool)
 	if err != nil {
 		return err
 	}
-	base := state.BaseDir()
-	if err := os.MkdirAll(base, 0o700); err != nil {
-		return err
-	}
-	readyPath := filepath.Join(base, "daemon.ready")
-	_ = os.Remove(readyPath)
-	logPath := filepath.Join(base, "daemon.log")
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
-	}
-	defer logFile.Close()
-
 	payload, err := json.Marshal(daemonRequest{
 		Server:        src.Server,
 		Token:         src.Token,
@@ -286,8 +271,23 @@ func runLoginBackground(src loginSource, pf *proxyFlags, ca string, noSave bool)
 	}
 
 	cmd := exec.Command(self, "__daemon")
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
+	if *pf.keep {
+		base := state.BaseDir()
+		if err := os.MkdirAll(base, 0o700); err != nil {
+			return err
+		}
+		logFile, err := os.OpenFile(filepath.Join(base, "daemon.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return err
+		}
+		defer logFile.Close()
+		cmd.Stderr = logFile
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	defer stdout.Close()
 	cmd.SysProcAttr = daemonSysProcAttr()
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -303,28 +303,30 @@ func runLoginBackground(src loginSource, pf *proxyFlags, ca string, noSave bool)
 	_ = stdin.Close()
 
 	pid := cmd.Process.Pid
-	exitCh := make(chan error, 1)
-	go func() { exitCh <- cmd.Wait() }()
-
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		select {
-		case err := <-exitCh:
-			return fmt.Errorf("background login failed: %v\n%s", err, tailLines(logPath, 20))
-		default:
+	defer cmd.Process.Release()
+	started := make(chan daemonResult, 1)
+	go func() {
+		var result daemonResult
+		if err := json.NewDecoder(stdout).Decode(&result); err != nil {
+			result.Error = err.Error()
 		}
-		if b, err := os.ReadFile(readyPath); err == nil && strings.TrimSpace(string(b)) == strconv.Itoa(pid) {
-			break
+		started <- result
+	}()
+	select {
+	case result := <-started:
+		if result.Error != "" {
+			return fmt.Errorf("background login failed: %s", result.Error)
 		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("background login did not become ready; see %s", logPath)
+		if result.Warning != "" {
+			fmt.Fprintln(os.Stderr, result.Warning)
 		}
-		time.Sleep(200 * time.Millisecond)
+	case <-time.After(30 * time.Second):
+		return errors.New("background login did not become ready within 30s")
 	}
 
 	st, err := state.Load()
 	if err != nil {
-		return nil
+		return err
 	}
 	fmt.Printf("navi: running in background (pid %d)\n", pid)
 	fmt.Printf("  server:     %s\n", src.Server)
@@ -339,21 +341,30 @@ func runLoginBackground(src loginSource, pf *proxyFlags, ca string, noSave bool)
 	}
 	fmt.Printf("\n  controller: http://%s\n", st.Controller)
 	fmt.Printf("  work dir:   %s\n", st.RunDir)
-	fmt.Printf("  log:        %s\n", logPath)
+	fmt.Printf("  log:        %s\n", st.LogPath)
 	fmt.Println("\n  stop with: navi stop")
 	return nil
 }
 
+// Send startup diagnostics directly to the launcher without persistent files.
+type daemonResult struct {
+	Error   string
+	Warning string
+}
+
 // daemonCmd is the detached side of `login`. It reads one JSON request from
 // stdin and owns the session until a lease/expiry/stop ends it.
-func daemonCmd(_ []string) error {
+func daemonCmd(_ []string) (err error) {
+	ready := false
+	defer func() {
+		if !ready && err != nil {
+			_ = json.NewEncoder(os.Stdout).Encode(daemonResult{Error: err.Error()})
+		}
+	}()
 	var req daemonRequest
 	if err := json.NewDecoder(os.Stdin).Decode(&req); err != nil {
 		return fmt.Errorf("read daemon request: %w", err)
 	}
-	readyPath := filepath.Join(state.BaseDir(), "daemon.ready")
-	defer os.Remove(readyPath)
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -367,15 +378,16 @@ func daemonCmd(_ []string) error {
 		LogLevel:    req.LogLevel,
 		Keep:        req.Keep,
 		SystemProxy: !req.NoSystemProxy,
-		OnReady: func(info app.Info, rr *proto.RedeemResponse) {
-			printRunning(req.Server, info, rr, false)
-			_ = os.WriteFile(readyPath, []byte(strconv.Itoa(os.Getpid())), 0o600)
+		OnReady: func(app.Info, *proto.RedeemResponse) {
+			var result daemonResult
 			if req.SavePath != "" && !req.NoSave {
 				if err := saveCredentials(req.SavePath, req.Server, req.Token); err != nil {
-					fmt.Fprintf(os.Stderr, "navi: cannot save credentials: %v\n", err)
-				} else {
-					fmt.Fprintf(os.Stderr, "navi: credentials saved to %s\n", req.SavePath)
+					result.Warning = fmt.Sprintf("navi: cannot save credentials: %v", err)
 				}
+			}
+			ready = true
+			if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+				stop()
 			}
 		},
 	})
@@ -392,18 +404,6 @@ func saveCredentials(path, server, token string) error {
 		SavedAt: time.Now(),
 	})
 	return credentials.Save(path, f)
-}
-
-func tailLines(path string, n int) string {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
-	}
-	return strings.Join(lines, "\n")
 }
 
 // resolveLogin picks credentials from positional args, environment, or the
@@ -507,6 +507,9 @@ func logoutCmd(args []string) error {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+		if *credFile == "" {
+			_ = os.Remove(filepath.Dir(path))
+		}
 	} else if err := credentials.Save(path, f); err != nil {
 		return err
 	}
@@ -514,7 +517,7 @@ func logoutCmd(args []string) error {
 	return nil
 }
 
-func printRunning(server string, info app.Info, rr *proto.RedeemResponse, interactive bool) {
+func printRunning(server string, info app.Info, rr *proto.RedeemResponse) {
 	fmt.Printf("navi: running (mode=%s)\n", info.Mode)
 	if server != "" {
 		fmt.Printf("  server:     %s\n", server)
@@ -524,9 +527,7 @@ func printRunning(server string, info app.Info, rr *proto.RedeemResponse, intera
 	fmt.Printf("  work dir:   %s\n", info.RunDir)
 	fmt.Printf("  log:        %s\n", info.LogPath)
 	printExports(info)
-	if interactive {
-		fmt.Println("\nPress Ctrl+C to stop.")
-	}
+	fmt.Println("\nPress Ctrl+C to stop.")
 }
 
 func printExports(info app.Info) {
@@ -595,6 +596,8 @@ func usage() {
 	fmt.Fprint(os.Stderr, `navi - mihomo client and control server
 
 Usage:
+  navi [--tun | --no-tun]  connect using adjacent navi.json (foreground)
+                      override auto/mixed/tun for this session; TUN needs root/admin
   navi login [HOST TOKEN | CREDENTIAL_FILE] [flags]
                       log in and start in the background (sources: args,
                       NAVI_SERVER/NAVI_TOKEN, or ~/.config/navi/credentials.json)
@@ -612,10 +615,10 @@ Login/token flags:
   --no-tun             force mixed HTTP/SOCKS proxy mode
   --mixed-port PORT    mixed proxy port (0 = random)
   --log-level LEVEL    override mihomo log level
-  --keep               keep the runtime directory after exit
+  --keep               retain runtime files and logs after exit
   --ca PATH            extra CA certificate (PEM) for the control server
   --no-system-proxy    do not change the OS proxy in mixed mode
-  --no-save            (login) do not save credentials to disk
+  --no-save            (login) leave saved credentials unchanged; runtime files removed on exit unless --keep
   --foreground         (login) stay attached to the terminal
 
 Run flags:
@@ -624,10 +627,10 @@ Run flags:
   --no-tun             force mixed HTTP/SOCKS proxy mode
   --mixed-port PORT    mixed proxy port (0 = random)
   --log-level LEVEL    override mihomo log level
-  --keep               keep the runtime directory after exit
+  --keep               retain runtime files and logs after exit
 Control server and token management:
   navi serve [flags]        run the control server
-  navi issue [flags]        issue a token
+  navi issue [flags] [--output navi.json]  issue a token or export a portable configuration
   navi list [flags]         list tokens
   navi revoke [flags] <id>  revoke a token
 

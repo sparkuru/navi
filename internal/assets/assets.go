@@ -1,6 +1,15 @@
 package assets
 
-import _ "embed"
+import (
+	_ "embed"
+	"io/fs"
+)
+
+// HasCore checks availability without loading a second copy of the binary.
+func HasCore(name string) bool {
+	info, err := fs.Stat(coreFS, "core/"+name)
+	return err == nil && info.Size() > 0 && info.Mode().IsRegular()
+}
 
 //go:embed default.yaml
 var DefaultProfile []byte

@@ -19,9 +19,11 @@ func coreName() string {
 	return name
 }
 
+func Bundled() bool { return assets.HasCore(coreName()) }
+
 // Available reports whether a core can be resolved without extracting one.
 func Available() bool {
-	if _, ok := assets.Core(coreName()); ok {
+	if Bundled() {
 		return true
 	}
 	if p := os.Getenv("MIHOMO_CORE"); p != "" {

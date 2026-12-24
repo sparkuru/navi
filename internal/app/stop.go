@@ -23,13 +23,16 @@ func Stop() error {
 	if err != nil {
 		return err
 	}
+	defer os.Remove(state.BaseDir())
 	if !s.Alive() {
 		restoreSystemProxy(s)
 		if err := state.Remove(); err != nil {
 			return err
 		}
-		if s.RunDir != "" {
-			_ = removeAllRetry(s.RunDir)
+		if s.RunDir != "" && !s.Keep {
+			if err := removeAllRetry(s.RunDir); err != nil {
+				return err
+			}
 		}
 		fmt.Printf("navi: stale state for pid %d; cleaned\n", s.PID)
 		return nil

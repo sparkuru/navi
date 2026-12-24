@@ -210,14 +210,57 @@ func issueCmd(args []string) error {
 	fs := flag.NewFlagSet("issue", flag.ContinueOnError)
 	o := addAdminFlags(fs)
 	ttl := fs.Duration("ttl", 24*time.Hour, "token lifetime")
+	output := fs.String("output", "", "write portable JSON to a new file (requires HTTPS)")
 	note := fs.String("note", "", "free-form note")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	var out *os.File
+	var cfg portableConfig
+	if *output != "" {
+		if !validEndpoint(o.server) {
+			return errors.New("--output requires an HTTPS --server")
+		}
+		cfg.Server = o.server
+		cfg.Mode = "auto"
+		if o.ca != "" {
+			data, err := os.ReadFile(o.ca)
+			if err != nil {
+				return err
+			}
+			if bytes.Contains(data, []byte("PRIVATE KEY")) {
+				return errors.New("use a certificate-only CA file")
+			}
+			cfg.CA = string(data)
+		}
+		f, err := os.OpenFile(*output, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return err
+		}
+		out = f
+		defer func() {
+			if out != nil {
+				out.Close()
+				os.Remove(*output)
+			}
+		}()
 	}
 	var resp proto.IssueResponse
 	if err := o.request(context.Background(), http.MethodPost, "/v1/admin/tokens",
 		proto.IssueRequest{TTLSeconds: int(ttl.Seconds()), Note: *note}, &resp); err != nil {
 		return err
+	}
+	if out != nil {
+		cfg.Token = resp.Token
+		if err := json.NewEncoder(out).Encode(cfg); err != nil {
+			return fmt.Errorf("write config failed, revoke %s: %w", resp.ID, err)
+		}
+		if err := out.Close(); err != nil {
+			return fmt.Errorf("close config failed, revoke %s: %w", resp.ID, err)
+		}
+		out = nil
+		fmt.Printf("config: %s\nid: %s\nexpires: %s\n", *output, resp.ID, resp.ExpiresAt.Local().Format(time.RFC3339))
+		return nil
 	}
 	fmt.Printf("token:   %s\nid:      %s\nexpires: %s\n", resp.Token, resp.ID, resp.ExpiresAt.Local().Format(time.RFC3339))
 	fmt.Fprintln(os.Stderr, "The token is shown once. Store it securely.")

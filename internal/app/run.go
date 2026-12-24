@@ -38,6 +38,9 @@ func Run(ctx context.Context, o RunOptions) error {
 		return fmt.Errorf("create state dir: %w", err)
 	}
 
+	// Run after per-session cleanup. Never remove other sessions or kept files.
+	defer os.Remove(base)
+
 	if prev, err := state.Load(); err == nil {
 		if prev.Alive() {
 			return fmt.Errorf("navi is already running (pid %d, mode %s); run `navi stop` first", prev.PID, prev.Mode)
@@ -107,7 +110,18 @@ func Run(ctx context.Context, o RunOptions) error {
 	}
 	debugf("config written: %s", configPath)
 
-	corePath, err := core.Resolve(runDir)
+	extractDir, err := coreDir(runDir)
+	if err != nil {
+		return err
+	}
+	if extractDir != runDir {
+		defer func() {
+			if extractDir != "" {
+				_ = removeAllRetry(extractDir)
+			}
+		}()
+	}
+	corePath, err := core.Resolve(extractDir)
 	if err != nil {
 		return err
 	}
@@ -133,6 +147,10 @@ func Run(ctx context.Context, o RunOptions) error {
 	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start mihomo: %w", err)
+	}
+	// Linux keeps the running executable mapped after unlink.
+	if extractDir != runDir && os.RemoveAll(extractDir) == nil {
+		extractDir = ""
 	}
 	if guardErr == nil {
 		if err := guard.Attach(cmd.Process); err != nil {

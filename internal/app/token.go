@@ -15,6 +15,7 @@ type TokenRunOptions struct {
 	Server      string
 	Token       string
 	CAFile      string
+	CAPEM       []byte
 	ForceTUN    bool
 	ForceMixed  bool
 	MixedPort   int
@@ -27,7 +28,11 @@ type TokenRunOptions struct {
 // RunWithToken redeems a token, runs mihomo against the issued relay, keeps
 // the session alive with leases, and tears everything down on exit.
 func RunWithToken(ctx context.Context, o TokenRunOptions) error {
-	client, err := session.New(o.Server, o.CAFile)
+	// Reject before redeeming: a new login would replace an existing session.
+	if o.ForceTUN && !isElevated() {
+		return fmt.Errorf("TUN 模式需要 root 或管理员权限，或使用 --no-tun")
+	}
+	client, err := session.NewWithCA(o.Server, o.CAFile, o.CAPEM)
 	if err != nil {
 		return err
 	}
