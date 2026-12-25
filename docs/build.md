@@ -20,4 +20,4 @@ make dist
 ./dist/navi-linux-amd64 version
 ```
 
-校验通过后，手动发布 dist 目录中的两个程序和 SHA256SUMS。对外分发前需确定项目许可证并核对嵌入组件的分发要求。
+校验通过后，发布两个程序、SHA256SUMS 和包含 LICENSE、THIRD_PARTY_NOTICES.md、licenses/ 的许可文件包。发布说明中直接列出本版 navi 和 [mihomo 对应源码](THIRD_PARTY_NOTICES.md) 的下载链接，确认下载可用并持续提供。更新内核或依赖时同步更新声明和许可文件。

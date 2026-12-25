@@ -74,3 +74,8 @@ Compose 默认只在本机发布端口
 | [测试](docs/testing.md) | Go 测试, 真实容器测试 |
 | [架构](docs/architecture.md) | 目录, 令牌和会话的生命周期 |
 | [项目进度](docs/progress.md) | 实机验收记录, 待验证事项 |
+
+## License
+
+navi 自有代码采用 [GNU GPL 第 3 版](LICENSE)（`GPL-3.0-only`），不提供任何担保。
+发布程序内嵌 mihomo，第三方组件保留各自的许可证。详见[第三方声明与对应源码](THIRD_PARTY_NOTICES.md)。
