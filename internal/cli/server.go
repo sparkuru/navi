@@ -210,10 +210,14 @@ func issueCmd(args []string) error {
 	fs := flag.NewFlagSet("issue", flag.ContinueOnError)
 	o := addAdminFlags(fs)
 	ttl := fs.Duration("ttl", 24*time.Hour, "token lifetime")
+	tun := fs.Bool("tun", false, "default to TUN mode in the exported configuration (requires --output)")
 	output := fs.String("output", "", "write portable JSON to a new file (requires HTTPS)")
 	note := fs.String("note", "", "free-form note")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *tun && *output == "" {
+		return errors.New("--tun requires --output")
 	}
 	var out *os.File
 	var cfg portableConfig
@@ -223,6 +227,9 @@ func issueCmd(args []string) error {
 		}
 		cfg.Server = o.server
 		cfg.Mode = "auto"
+		if *tun {
+			cfg.Mode = "tun"
+		}
 		if o.ca != "" {
 			data, err := os.ReadFile(o.ca)
 			if err != nil {

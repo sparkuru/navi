@@ -630,7 +630,7 @@ Run flags:
   --keep               retain runtime files and logs after exit
 Control server and token management:
   navi serve [flags]        run the control server
-  navi issue [flags] [--output navi.json]  issue a token or export a portable configuration
+  navi issue [flags] [--output navi.json [--tun]]  issue a token or export a portable configuration
   navi list [flags]         list tokens
   navi revoke [flags] <id>  revoke a token
 
